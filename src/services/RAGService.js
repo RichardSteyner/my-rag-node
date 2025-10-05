@@ -1,20 +1,10 @@
-// =====================================
-// rag-service.js - Servicio RAG mejorado
-// =====================================
-import pg from 'pg';
-import { AIProviderFactory } from './ai-providers.js';
-import { FileParser } from './file-parser.js';
-import dotenv from 'dotenv';
-
-dotenv.config();
-const { Pool } = pg;
+import { TextChunker } from '../utils/TextChunker.js';
+import createPool from '../config/database.js';
+import { AIProviderFactory } from '../providers/AIProviderFactory.js';
 
 export class RAGService {
   constructor(providerName = process.env.AI_PROVIDER || 'openai') {
-    this.pool = new Pool({
-      connectionString: process.env.DATABASE_URL
-    });
-    
+    this.pool = createPool();
     this.aiProvider = AIProviderFactory.createProvider(providerName);
     console.log(`🤖 Usando proveedor: ${this.aiProvider.name}`);
   }
@@ -28,44 +18,11 @@ export class RAGService {
     }
   }
 
-  chunkText(text, chunkSize = 200, overlap = 30) {
-    const chunks = [];
-    
-    // Dividir por líneas primero para no romper contextos importantes
-    const lines = text.split('\n');
-    let currentChunk = [];
-    let wordCount = 0;
-    
-    for (const line of lines) {
-      const lineWords = line.trim().split(' ').filter(w => w.length > 0);
-      
-      // Si agregar esta línea excede el límite, guardar el chunk actual
-      if (wordCount + lineWords.length > chunkSize && currentChunk.length > 0) {
-        chunks.push(currentChunk.join('\n'));
-        
-        // Mantener overlap tomando las últimas líneas
-        const overlapLines = currentChunk.slice(-Math.ceil(overlap / 10));
-        currentChunk = overlapLines;
-        wordCount = overlapLines.join(' ').split(' ').length;
-      }
-      
-      currentChunk.push(line);
-      wordCount += lineWords.length;
-    }
-    
-    // Agregar el último chunk
-    if (currentChunk.length > 0) {
-      chunks.push(currentChunk.join('\n'));
-    }
-    
-    return chunks.filter(chunk => chunk.trim().length > 0);
-  }
-
   async ingestDocument(content, metadata = {}) {
     const client = await this.pool.connect();
     
     try {
-      const chunks = this.chunkText(content);
+      const chunks = TextChunker.chunkText(content);
       console.log(`📄 Procesando ${chunks.length} chunks...`);
       
       const insertedIds = [];
@@ -75,8 +32,6 @@ export class RAGService {
         console.log(`  Procesando chunk ${i + 1}/${chunks.length}...`);
         
         const embedding = await this.generateEmbedding(chunk);
-        
-        // Convertir embedding a formato PostgreSQL: '[1,2,3,...]'
         const vectorString = `[${embedding.join(',')}]`;
         
         const result = await client.query(
@@ -99,45 +54,20 @@ export class RAGService {
     }
   }
 
-  async ingestFile(filePath, mimeType, metadata = {}) {
-    try {
-      console.log(`📂 Parseando archivo: ${filePath}`);
-      const content = await FileParser.parseFile(filePath, mimeType);
-      
-      return await this.ingestDocument(content, {
-        ...metadata,
-        source_file: filePath,
-        file_type: mimeType
-      });
-    } catch (error) {
-      console.error('❌ Error procesando archivo:', error);
-      throw error;
-    }
-  }
-
   async searchSimilarDocuments(query, limit = 5, minSimilarity = 0.3) {
     const client = await this.pool.connect();
     
     try {
       console.log(`🔍 Generando embedding para query: "${query.substring(0, 50)}..."`);
       const queryEmbedding = await this.generateEmbedding(query);
-      console.log(`  📊 Embedding query: ${queryEmbedding.length} dimensiones`);
       
-      // Verificar si hay documentos en la base de datos
       const countResult = await client.query('SELECT COUNT(*) FROM documents');
-      console.log(`  📚 Documentos en BD: ${countResult.rows[0].count}`);
-      
       if (countResult.rows[0].count === '0') {
-        console.log('  ⚠️ No hay documentos en la base de datos');
         return [];
       }
       
-      // Convertir el array a string en formato PostgreSQL: '[1,2,3,...]'
       const vectorString = `[${queryEmbedding.join(',')}]`;
       
-      console.log(`  🔎 Buscando ${limit} documentos más similares (similitud mínima: ${minSimilarity})...`);
-      
-      // 🔹 BÚSQUEDA SEMÁNTICA (por vectores)
       const vectorResult = await client.query(
         `SELECT 
           id,
@@ -151,9 +81,7 @@ export class RAGService {
          LIMIT $2`,
         [vectorString, limit]
       );
-	  console.log('****', vectorResult.rows.length);
       
-      // 🔹 BÚSQUEDA DE TEXTO (keywords) - útil para nombres propios
       const textResult = await client.query(
         `SELECT 
           id,
@@ -167,14 +95,12 @@ export class RAGService {
         [`%${query}%`, Math.ceil(limit / 2)]
       );
       
-      // 🔹 COMBINAR Y DEDUPLICAR resultados
       const combinedMap = new Map();
       
       [...vectorResult.rows, ...textResult.rows].forEach(row => {
         if (!combinedMap.has(row.id)) {
           combinedMap.set(row.id, row);
         } else {
-          // Si ya existe, mantener el de mayor similitud
           const existing = combinedMap.get(row.id);
           if (row.similarity > existing.similarity) {
             combinedMap.set(row.id, row);
@@ -186,23 +112,9 @@ export class RAGService {
         .sort((a, b) => b.similarity - a.similarity)
         .slice(0, limit);
       
-      console.log(`  ✅ Encontrados ${combined.length} documentos (${vectorResult.rows.length} por vector, ${textResult.rows.length} por texto)`);
-      
-      if (combined.length > 0) {
-        combined.forEach((row, idx) => {
-          console.log(`  [${idx + 1}] ${row.search_type.toUpperCase()} - Similitud: ${(row.similarity * 100).toFixed(2)}% - Preview: "${row.content.substring(0, 80)}..."`);
-        });
-      }
-      
-      // Filtrar por similitud mínima
-      const filtered = combined.filter(row => row.similarity >= minSimilarity);
-      console.log(`  ✂️ Después de filtrar por similitud >= ${minSimilarity}: ${filtered.length} documentos`);
-      
-      return filtered;
+      return combined.filter(row => row.similarity >= minSimilarity);
     } catch (error) {
       console.error('❌ Error buscando documentos:', error);
-      console.error('❌ Detalles del error:', error.message);
-      console.error('❌ Stack:', error.stack);
       throw error;
     } finally {
       client.release();
@@ -211,7 +123,6 @@ export class RAGService {
 
   async query(question, contextLimit = 3) {
     try {
-      console.log('🔍 Buscando contexto relevante...');
       const relevantDocs = await this.searchSimilarDocuments(question, contextLimit);
       
       if (relevantDocs.length === 0) {
@@ -226,13 +137,10 @@ export class RAGService {
         .map((doc, i) => `[${i + 1}] ${doc.content}`)
         .join('\n\n');
       
-      console.log(`🤖 Generando respuesta con ${this.aiProvider.name}...`);
-      
       const systemPrompt = `Eres un asistente útil. Responde la pregunta del usuario basándote ÚNICAMENTE en el contexto proporcionado. Si la información no está en el contexto, di que no lo sabes.`;
       const userPrompt = `Contexto:\n${context}\n\nPregunta: ${question}`;
       
       const answer = await this.aiProvider.generateResponse(systemPrompt, userPrompt);
-	  console.log(answer);
       
       return {
         answer,
