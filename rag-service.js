@@ -28,18 +28,37 @@ export class RAGService {
     }
   }
 
-  chunkText(text, chunkSize = 500, overlap = 50) {
+  chunkText(text, chunkSize = 200, overlap = 30) {
     const chunks = [];
-    const words = text.split(' ');
     
-    for (let i = 0; i < words.length; i += chunkSize - overlap) {
-      const chunk = words.slice(i, i + chunkSize).join(' ');
-      if (chunk.trim()) {
-        chunks.push(chunk);
+    // Dividir por líneas primero para no romper contextos importantes
+    const lines = text.split('\n');
+    let currentChunk = [];
+    let wordCount = 0;
+    
+    for (const line of lines) {
+      const lineWords = line.trim().split(' ').filter(w => w.length > 0);
+      
+      // Si agregar esta línea excede el límite, guardar el chunk actual
+      if (wordCount + lineWords.length > chunkSize && currentChunk.length > 0) {
+        chunks.push(currentChunk.join('\n'));
+        
+        // Mantener overlap tomando las últimas líneas
+        const overlapLines = currentChunk.slice(-Math.ceil(overlap / 10));
+        currentChunk = overlapLines;
+        wordCount = overlapLines.join(' ').split(' ').length;
       }
+      
+      currentChunk.push(line);
+      wordCount += lineWords.length;
     }
     
-    return chunks;
+    // Agregar el último chunk
+    if (currentChunk.length > 0) {
+      chunks.push(currentChunk.join('\n'));
+    }
+    
+    return chunks.filter(chunk => chunk.trim().length > 0);
   }
 
   async ingestDocument(content, metadata = {}) {
@@ -57,11 +76,14 @@ export class RAGService {
         
         const embedding = await this.generateEmbedding(chunk);
         
+        // Convertir embedding a formato PostgreSQL: '[1,2,3,...]'
+        const vectorString = `[${embedding.join(',')}]`;
+        
         const result = await client.query(
           `INSERT INTO documents (content, metadata, embedding) 
-           VALUES ($1, $2, $3)
+           VALUES ($1, $2, $3::vector)
            RETURNING id`,
-          [chunk, JSON.stringify({ ...metadata, chunk_index: i }), JSON.stringify(embedding)]
+          [chunk, JSON.stringify({ ...metadata, chunk_index: i }), vectorString]
         );
         
         insertedIds.push(result.rows[0].id);
@@ -99,6 +121,11 @@ export class RAGService {
     try {
       const queryEmbedding = await this.generateEmbedding(query);
       
+      // Convertir el array a string en formato PostgreSQL: '[1,2,3,...]'
+      const vectorString = `[${queryEmbedding.join(',').toString()}]`;
+      
+      console.log(`🔍 Buscando en ${limit} documentos más similares...`);
+      
       const result = await client.query(
         `SELECT 
           id,
@@ -108,12 +135,14 @@ export class RAGService {
          FROM documents
          ORDER BY embedding <=> $1::vector
          LIMIT $2`,
-        [JSON.stringify(queryEmbedding), limit]
+        [vectorString, limit]
       );
       
+      console.log(`✅ Encontrados ${result.rows.length} documentos`);
       return result.rows;
     } catch (error) {
       console.error('Error buscando documentos:', error);
+      console.error('Detalles del error:', error.message);
       throw error;
     } finally {
       client.release();
