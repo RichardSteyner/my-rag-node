@@ -3,7 +3,7 @@
 // =====================================
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -85,16 +85,22 @@ class ClaudeProvider {
 
 class GeminiProvider {
   constructor() {
-    this.client = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY);
+    this.client = new GoogleGenAI(process.env.GOOGLE_API_KEY);
     this.openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
     this.name = 'Gemini';
   }
 
   async generateEmbedding(text) {
     // Gemini usa su propio modelo de embeddings
-    const model = this.client.getGenerativeModel({ model: "text-embedding-004" });
-    const result = await model.embedContent(text);
-    return result.embedding.values;
+    const result = await this.client.models.embedContent({
+        model: 'gemini-embedding-001',
+        contents: [text],
+		config: {
+			outputDimensionality: 1536
+		}
+    });
+	console.log(result.embeddings[0].values.length);
+    return result.embeddings[0].values;
   }
 
   async generateResponse(systemPrompt, userPrompt) {
