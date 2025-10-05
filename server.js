@@ -179,6 +179,61 @@ app.post('/search', async (req, res) => {
   }
 });
 
+// 6. Ver similitud real de un query sin filtros (DEBUG)
+app.post('/debug/similarity', async (req, res) => {
+  try {
+    const { query } = req.body;
+    
+    if (!query) {
+      return res.status(400).json({ error: 'Se requiere el campo "query"' });
+    }
+
+    const rag = new RAGService();
+    
+    // Generar embedding del query
+    const queryEmbedding = await rag.generateEmbedding(query);
+    const vectorString = `[${queryEmbedding.join(',')}]`;
+    
+    const client = await rag.pool.connect();
+    
+    // Obtener TODOS los documentos con su similitud
+    const result = await client.query(
+      `SELECT 
+        id,
+        LEFT(content, 200) as preview,
+        metadata,
+        1 - (embedding <=> $1::vector) as similarity
+       FROM documents
+       WHERE embedding IS NOT NULL
+       ORDER BY similarity DESC`,
+      [vectorString]
+    );
+    
+    client.release();
+    await rag.close();
+
+    res.json({
+      success: true,
+      query: query,
+      total_documents: result.rows.length,
+      results: result.rows.map((row, idx) => ({
+        rank: idx + 1,
+        id: row.id,
+        similarity: row.similarity,
+        similarity_percent: `${(row.similarity * 100).toFixed(2)}%`,
+        preview: row.preview,
+        metadata: row.metadata
+      }))
+    });
+  } catch (error) {
+    console.error('Error en /debug/similarity:', error);
+    res.status(500).json({ 
+      error: 'Error calculando similitud', 
+      details: error.message 
+    });
+  }
+});
+
 // Manejo de errores
 app.use((error, req, res, next) => {
   console.error('Error global:', error);
