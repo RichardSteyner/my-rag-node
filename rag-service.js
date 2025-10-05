@@ -115,34 +115,94 @@ export class RAGService {
     }
   }
 
-  async searchSimilarDocuments(query, limit = 5) {
+  async searchSimilarDocuments(query, limit = 5, minSimilarity = 0.3) {
     const client = await this.pool.connect();
     
     try {
+      console.log(`🔍 Generando embedding para query: "${query.substring(0, 50)}..."`);
       const queryEmbedding = await this.generateEmbedding(query);
+      console.log(`  📊 Embedding query: ${queryEmbedding.length} dimensiones`);
+      
+      // Verificar si hay documentos en la base de datos
+      const countResult = await client.query('SELECT COUNT(*) FROM documents');
+      console.log(`  📚 Documentos en BD: ${countResult.rows[0].count}`);
+      
+      if (countResult.rows[0].count === '0') {
+        console.log('  ⚠️ No hay documentos en la base de datos');
+        return [];
+      }
       
       // Convertir el array a string en formato PostgreSQL: '[1,2,3,...]'
-      const vectorString = `[${queryEmbedding.join(',').toString()}]`;
+      const vectorString = `[${queryEmbedding.join(',')}]`;
       
-      console.log(`🔍 Buscando en ${limit} documentos más similares...`);
+      console.log(`  🔎 Buscando ${limit} documentos más similares (similitud mínima: ${minSimilarity})...`);
       
-      const result = await client.query(
+      // 🔹 BÚSQUEDA SEMÁNTICA (por vectores)
+      const vectorResult = await client.query(
         `SELECT 
           id,
           content,
           metadata,
-          1 - (embedding <=> $1::vector) as similarity
+          1 - (embedding <=> $1::vector) as similarity,
+          'vector' as search_type
          FROM documents
-         ORDER BY embedding <=> $1::vector
+         WHERE embedding IS NOT NULL
+         ORDER BY similarity DESC
          LIMIT $2`,
         [vectorString, limit]
       );
+	  console.log('****', vectorResult.rows.length);
       
-      console.log(`✅ Encontrados ${result.rows.length} documentos`);
-      return result.rows;
+      // 🔹 BÚSQUEDA DE TEXTO (keywords) - útil para nombres propios
+      const textResult = await client.query(
+        `SELECT 
+          id,
+          content,
+          metadata,
+          0.8 as similarity,
+          'text' as search_type
+         FROM documents
+         WHERE content ILIKE $1
+         LIMIT $2`,
+        [`%${query}%`, Math.ceil(limit / 2)]
+      );
+      
+      // 🔹 COMBINAR Y DEDUPLICAR resultados
+      const combinedMap = new Map();
+      
+      [...vectorResult.rows, ...textResult.rows].forEach(row => {
+        if (!combinedMap.has(row.id)) {
+          combinedMap.set(row.id, row);
+        } else {
+          // Si ya existe, mantener el de mayor similitud
+          const existing = combinedMap.get(row.id);
+          if (row.similarity > existing.similarity) {
+            combinedMap.set(row.id, row);
+          }
+        }
+      });
+      
+      const combined = Array.from(combinedMap.values())
+        .sort((a, b) => b.similarity - a.similarity)
+        .slice(0, limit);
+      
+      console.log(`  ✅ Encontrados ${combined.length} documentos (${vectorResult.rows.length} por vector, ${textResult.rows.length} por texto)`);
+      
+      if (combined.length > 0) {
+        combined.forEach((row, idx) => {
+          console.log(`  [${idx + 1}] ${row.search_type.toUpperCase()} - Similitud: ${(row.similarity * 100).toFixed(2)}% - Preview: "${row.content.substring(0, 80)}..."`);
+        });
+      }
+      
+      // Filtrar por similitud mínima
+      const filtered = combined.filter(row => row.similarity >= minSimilarity);
+      console.log(`  ✂️ Después de filtrar por similitud >= ${minSimilarity}: ${filtered.length} documentos`);
+      
+      return filtered;
     } catch (error) {
-      console.error('Error buscando documentos:', error);
-      console.error('Detalles del error:', error.message);
+      console.error('❌ Error buscando documentos:', error);
+      console.error('❌ Detalles del error:', error.message);
+      console.error('❌ Stack:', error.stack);
       throw error;
     } finally {
       client.release();
