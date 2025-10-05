@@ -104,12 +104,14 @@ class GeminiProvider {
   }
 
   async generateResponse(systemPrompt, userPrompt) {
-    const model = this.client.getGenerativeModel({ 
-      model: "gemini-1.5-pro",
-      systemInstruction: systemPrompt
-    });
+    const result = await this.client.models.generateContent({
+		model: "gemini-2.5-flash",
+		contents: userPrompt,
+		config: {
+		systemInstruction: systemPrompt,
+		},
+	});
     
-    const result = await model.generateContent(userPrompt);
-    return result.response.text();
+    return result.text;
   }
 }
