@@ -1,59 +1,131 @@
-# RAG System (PostgreSQL + pgvector)
+# RAG API Service
 
-Proyecto RAG modular usando PostgreSQL (pgvector) y múltiples proveedores de IA.
+Sistema de Recuperación Aumentada de Generación (RAG) que permite procesar documentos y realizar consultas sobre ellos utilizando IA.
 
-## Archivos principales
+## Estructura del Proyecto
 
-- `.env` - Variables de entorno (DATABASE_URL, API keys, AI_PROVIDER, PORT).
-- `setup-db.js` - Script que crea la extensión vector, la tabla `documents` y el índice ivfflat.
-- `ai-providers.js` - Implementaciones para OpenAI, Anthropic (Claude) y Google Gemini.
-- `file-parser.js` - Parsers para `.txt`, `.pdf`, `.docx`.
-- `rag-service.js` - Lógica de ingestión, búsqueda y consulta RAG (guarda embeddings en columna `vector`).
-- `server.js` - Servidor Express con endpoints para subir archivos y hacer consultas.
+```
+/src
+  /config          # Configuraciones del proyecto
+    config.js      # Configuración general
+    database.js    # Configuración de la base de datos
+  /middleware      # Middlewares de Express
+    index.js       # Logging y manejo de errores
+  /providers       # Proveedores de IA
+    AIProviderFactory.js  # Factory para crear proveedores
+    GeminiProvider.js     # Implementación de Google Gemini
+    OpenAIProvider.js     # Implementación de OpenAI
+  /routes          # Rutas de la API
+    api.js         # Rutas principales
+    upload.js      # Rutas de carga de archivos
+  /services        # Servicios principales
+    FileParserService.js  # Procesamiento de archivos
+    RAGService.js         # Lógica principal RAG
+  /utils           # Utilidades
+    TextChunker.js        # División de texto en chunks
+  server.js        # Punto de entrada
+  setup-db.js      # Script de configuración de BD
+```
 
 ## Requisitos
 
-- Node.js 18+ (recomendado)
-- PostgreSQL con la extensión `pgvector` instalada y accesible desde `DATABASE_URL`.
-- Claves de API para el proveedor(s) que vayas a usar.
+- Node.js v18 o superior
+- PostgreSQL 15 o superior con extensión `vector` instalada
+- API keys de OpenAI o Google Gemini
 
-## Variables de entorno (.env)
+## Configuración
 
-Ejemplo mínimo:
+1. Clonar el repositorio
+2. Instalar dependencias:
+   ```bash
+   npm install
+   ```
+3. Crear archivo `.env` en la raíz:
+   ```env
+   PORT=3000
+   AI_PROVIDER=openai    # o 'gemini'
+   OPENAI_API_KEY=tu_clave_de_openai
+   GOOGLE_API_KEY=tu_clave_de_google
+   DATABASE_URL=postgres://usuario:contraseña@localhost:5432/nombre_db
+   ```
+4. Configurar la base de datos:
+   ```bash
+   npm run setup
+   ```
 
-```properties
-DATABASE_URL=postgresql://user:password@host:5432/dbname?sslmode=require
-OPENAI_API_KEY=sk-...
-AI_PROVIDER=openai
-PORT=3000
+## Uso
+
+### Iniciar el servidor
+
+```bash
+npm start        # Modo producción
+npm run dev      # Modo desarrollo con hot-reload
 ```
 
-Asegúrate de ajustar `AI_PROVIDER` a `openai`, `claude` o `gemini` según lo que quieras usar.
+### Endpoints
 
-## Inicializar la base de datos
+#### 1. Health Check
 
-Instala dependencias y ejecuta el script de setup para crear la tabla e índice:
-
-```powershell
-npm install
-npm run setup
+```http
+GET /api/health
 ```
 
-Nota: `setup-db.js` crea la extensión `vector` y la tabla `documents`. La columna `embedding` se crea como `vector(1536)`.
+#### 2. Subir Documento
 
-## Ejecutar el servidor
+```http
+POST /upload
+Content-Type: multipart/form-data
 
-```powershell
-npm run server
+file: <archivo>
+metadata: <json opcional>
 ```
 
-Endpoints relevantes:
+Formatos soportados: `.txt`, `.pdf`, `.docx`
 
-- GET `/health` — ver estado y proveedor activo.
-- POST `/upload` — subir archivo (form-data, campo `file`). Soporta `.txt`, `.pdf`, `.docx`.
-- POST `/query` — enviar JSON { question: string, context_limit?: number }.
-- GET `/documents` — listar documentos almacenados.
-- POST `/search` — buscar documentos similares con JSON { query: string, limit?: number }.
+#### 3. Consultar (RAG)
+
+```http
+POST /api/query
+Content-Type: application/json
+
+{
+  "question": "tu pregunta aquí",
+  "context_limit": 3    // opcional, default: 3
+}
+```
+
+#### 4. Listar Documentos
+
+```http
+GET /api/documents
+```
+
+#### 5. Búsqueda Semántica
+
+```http
+POST /api/search
+Content-Type: application/json
+
+{
+  "query": "texto a buscar",
+  "limit": 5    // opcional, default: 5
+}
+```
+
+## Características
+
+- Procesamiento de múltiples tipos de documentos
+- Soporte para múltiples proveedores de IA (OpenAI, Google Gemini)
+- Búsqueda semántica y por texto
+- División inteligente de documentos
+- Manejo de metadatos
+- Índices optimizados para búsqueda
+
+## Licencia
+
+MIT
+
+Proyecto RAG modular usando PostgreSQL (pgvector) y múltiples proveedores de IA.
 
 ## Cómo funcionan los embeddings
 
