@@ -2,8 +2,12 @@
 // file-parser.js - Parsers de archivos
 // =====================================
 import fs from 'fs';
-import pdfParse from 'pdf-parse';
 import mammoth from 'mammoth';
+import { createRequire } from 'module';
+
+// Cargar pdf-parse mediante require para mantener el comportamiento CommonJS
+const require = createRequire(import.meta.url);
+const pdfParse = require('pdf-parse');
 
 export class FileParser {
   static async parseFile(filePath, mimeType) {
