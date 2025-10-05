@@ -137,7 +137,7 @@ export class RAGService {
         .map((doc, i) => `[${i + 1}] ${doc.content}`)
         .join('\n\n');
       
-      const systemPrompt = `Eres un asistente útil. Responde la pregunta del usuario basándote ÚNICAMENTE en el contexto proporcionado. Si la información no está en el contexto, di que no lo sabes.`;
+      const systemPrompt = `Eres un asistente útil. Responde la pregunta del usuario basándote ÚNICAMENTE en el contexto proporcionado. No des información personal como número de documento o nombre completo. Si la información no está en el contexto, di que no lo sabes.`;
       const userPrompt = `Contexto:\n${context}\n\nPregunta: ${question}`;
       
       const answer = await this.aiProvider.generateResponse(systemPrompt, userPrompt);
