@@ -232,6 +232,7 @@ export class RAGService {
       const userPrompt = `Contexto:\n${context}\n\nPregunta: ${question}`;
       
       const answer = await this.aiProvider.generateResponse(systemPrompt, userPrompt);
+	  console.log(answer);
       
       return {
         answer,

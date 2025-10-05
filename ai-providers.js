@@ -2,7 +2,6 @@
 // ai-providers.js - Proveedores de IA
 // =====================================
 import OpenAI from 'openai';
-import Anthropic from '@anthropic-ai/sdk';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 
@@ -13,8 +12,6 @@ export class AIProviderFactory {
     switch (providerName.toLowerCase()) {
       case 'openai':
         return new OpenAIProvider();
-      case 'claude':
-        return new ClaudeProvider();
       case 'gemini':
         return new GeminiProvider();
       default:
@@ -49,37 +46,6 @@ class OpenAIProvider {
       temperature: 0.3
     });
     return completion.choices[0].message.content;
-  }
-}
-
-class ClaudeProvider {
-  constructor() {
-    this.client = new Anthropic({
-      apiKey: process.env.ANTHROPIC_API_KEY
-    });
-    this.openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    this.name = 'Claude';
-  }
-
-  async generateEmbedding(text) {
-    // Claude no tiene API de embeddings, usamos OpenAI para esto
-    const response = await this.openai.embeddings.create({
-      model: "text-embedding-3-small",
-      input: text
-    });
-    return response.data[0].embedding;
-  }
-
-  async generateResponse(systemPrompt, userPrompt) {
-    const message = await this.client.messages.create({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 4096,
-      system: systemPrompt,
-      messages: [
-        { role: "user", content: userPrompt }
-      ]
-    });
-    return message.content[0].text;
   }
 }
 
