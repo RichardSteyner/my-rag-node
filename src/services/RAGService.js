@@ -144,11 +144,6 @@ export class RAGService {
       
       return {
         answer,
-        sources: relevantDocs.map(doc => ({
-          content: doc.content.substring(0, 200) + '...',
-          similarity: doc.similarity,
-          metadata: doc.metadata
-        })),
         provider: this.aiProvider.name
       };
     } catch (error) {
